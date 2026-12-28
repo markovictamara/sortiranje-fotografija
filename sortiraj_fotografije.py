@@ -7,9 +7,8 @@ Skripta za sortiranje fotografija/videa po datumu kreiranja i pronalaženje dupl
 - Za svaki fajl (sliku/video) pokušava da nađe pravi datum snimanja (EXIF/metadata),
   a ako ga nema, koristi datum fajla na disku
 - Prepoznaje duplikate poredeći SADRŽAJ fajla (hash), ne samo ime
-- Kopira sve JEDINSTVENE fajlove u OUTPUT_FOLDER, preimenovane sa datumom na početku
-  imena (npr. 15 Mar 2024 14-30-00 IMG1234.jpg). Datum izmene kopije se postavlja na
-  datum snimanja, pa se u Finder-u hronološki sortiraju po koloni "Date Modified"
+- Kopira sve JEDINSTVENE fajlove u OUTPUT_FOLDER, raspoređene po godinama i mesecima
+  (npr. 2026/05 May/03 May 2026 14-30-00.jpg)
 - Duplikate NE BRIŠE automatski iz originala - pravi log fajl da ih prvo pregledaš
 
 ZAHTEVA:
@@ -23,6 +22,7 @@ import json
 import hashlib
 import shutil
 import os
+import sys
 import re
 from pathlib import Path
 from datetime import datetime
@@ -89,7 +89,8 @@ def file_hash(filepath, chunk_size=8192):
 
 
 def main():
-    source = Path(SOURCE_FOLDER)
+    # folder može da se zada i u komandi: python3 sortiraj_fotografije.py ~/Desktop/mag
+    source = Path(sys.argv[1] if len(sys.argv) > 1 else SOURCE_FOLDER).expanduser()
     output = Path(OUTPUT_FOLDER)
 
     if not source.exists():
@@ -137,14 +138,20 @@ def main():
     unique_files.sort(key=lambda x: x["date"])
     for info in unique_files:
         d = info["date"]
-        date_str = f"{d.day:02d} {MONTHS[d.month - 1]} {d.year} {d:%H-%M-%S}"
-        new_name = f"{date_str} {info['path'].name}"
-        dest = output / new_name
-        counter = 1
+        month = MONTHS[d.month - 1]
+        folder = output / str(d.year) / f"{d.month:02d} {month}"
+        folder.mkdir(parents=True, exist_ok=True)
+
+        name = f"{d.day:02d} {month} {d.year}"
+        if (d.hour, d.minute, d.second) != (0, 0, 0):   # 00-00-00 = vreme nepoznato
+            name += f" {d:%H-%M-%S}"
+        ext = info["path"].suffix.lower()
+
+        dest = folder / f"{name}{ext}"
+        counter = 2
         # isto ime, a drugi sadržaj: dodaj broj; isti sadržaj: već je kopiran
         while dest.exists() and file_hash(dest) != info["hash"]:
-            new_name = f"{date_str} {counter} {info['path'].name}"
-            dest = output / new_name
+            dest = folder / f"{name} ({counter}){ext}"
             counter += 1
         if not dest.exists():
             shutil.copy2(info["path"], dest)
