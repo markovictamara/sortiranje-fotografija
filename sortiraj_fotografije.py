@@ -8,7 +8,8 @@ Skripta za sortiranje fotografija/videa po datumu kreiranja i pronalaženje dupl
   a ako ga nema, koristi datum fajla na disku
 - Prepoznaje duplikate poredeći SADRŽAJ fajla (hash), ne samo ime
 - Kopira sve JEDINSTVENE fajlove u OUTPUT_FOLDER, preimenovane sa datumom na početku
-  imena (npr. 2024-03-15_14-30-00_IMG1234.jpg) tako da su hronološki sortirani po imenu
+  imena (npr. 15 Mar 2024 14-30-00 IMG1234.jpg). Datum izmene kopije se postavlja na
+  datum snimanja, pa se u Finder-u hronološki sortiraju po koloni "Date Modified"
 - Duplikate NE BRIŠE automatski iz originala - pravi log fajl da ih prvo pregledaš
 
 ZAHTEVA:
@@ -21,6 +22,8 @@ import subprocess
 import json
 import hashlib
 import shutil
+import os
+import re
 from pathlib import Path
 from datetime import datetime
 
@@ -30,35 +33,50 @@ OUTPUT_FOLDER = "/Users/tamara/Desktop/sortSlike"    # gde ide sortiran, dedupli
 DELETE_DUPLICATES_FROM_SOURCE = False   # promeni u True TEK NAKON što pregledaš duplikati_log.txt
 # ========================================================================
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".tiff", ".bmp"}
-VIDEO_EXTS = {".mov", ".mp4", ".m4v", ".avi"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".tif", ".tiff", ".bmp", ".webp", ".dng"}
+VIDEO_EXTS = {".mov", ".mp4", ".m4v", ".avi", ".mkv", ".3gp"}
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
-def get_all_files(folder):
+def get_all_files(folder, output):
+    output = Path(output).resolve()
     return [p for p in Path(folder).rglob("*")
-            if p.is_file() and p.suffix.lower() in IMAGE_EXTS | VIDEO_EXTS]
+            if p.is_file()
+            and p.suffix.lower() in IMAGE_EXTS | VIDEO_EXTS
+            and not p.name.startswith("._")             # skriveni macOS fajlovi
+            and output not in p.resolve().parents]      # ne obrađuj izlazni folder
+
+
+def date_from_name(name):
+    """Datum iz imena, npr. IMG-20240315-WA0001 ili Screenshot 2024-03-15."""
+    m = re.search(r"(?<!\d)(20\d{2})[-_]?(\d{2})[-_]?(\d{2})(?:[-_ ](\d{2})(\d{2})(\d{2}))?(?!\d)", name)
+    if not m:
+        return None
+    try:
+        return datetime(*(int(x) for x in m.groups() if x is not None))
+    except ValueError:
+        return None
 
 
 def get_date(filepath):
-    """Uzima pravi datum snimanja koristeći exiftool, uz fallback na datum fajla na disku."""
+    """Redosled: metapodaci (exiftool), datum iz imena fajla, datum fajla na disku."""
     try:
         result = subprocess.run(
-            ["exiftool", "-j", "-DateTimeOriginal", "-CreateDate",
-             "-MediaCreateDate", "-FileModifyDate", str(filepath)],
+            ["exiftool", "-j", "-api", "QuickTimeUTC", "-DateTimeOriginal",
+             "-CreationDate", "-CreateDate", "-MediaCreateDate", str(filepath)],
             capture_output=True, text=True, check=True
         )
         data = json.loads(result.stdout)[0]
-        for key in ("DateTimeOriginal", "CreateDate", "MediaCreateDate", "FileModifyDate"):
-            if key in data and data[key]:
-                date_str = str(data[key]).split("+")[0].strip()
-                try:
-                    return datetime.strptime(date_str[:19], "%Y:%m:%d %H:%M:%S")
-                except ValueError:
-                    continue
-    except Exception:
-        pass
-    # fallback - datum fajla na disku ako exiftool ne uspe ili nije instaliran
-    return datetime.fromtimestamp(filepath.stat().st_mtime)
+        # CreationDate mora pre CreateDate: kod iPhone videa čuva lokalno vreme
+        for key in ("DateTimeOriginal", "CreationDate", "CreateDate", "MediaCreateDate"):
+            try:
+                return datetime.strptime(str(data.get(key, ""))[:19], "%Y:%m:%d %H:%M:%S")
+            except ValueError:
+                continue
+    except Exception as e:
+        print(f"  UPOZORENJE: ne mogu da pročitam metapodatke: {filepath.name} ({e})")
+    return date_from_name(filepath.name) or datetime.fromtimestamp(filepath.stat().st_mtime)
 
 
 def file_hash(filepath, chunk_size=8192):
@@ -79,9 +97,17 @@ def main():
         print("Proveri putanju u SOURCE_FOLDER na vrhu skripte.")
         return
 
+    if shutil.which("exiftool") is None:
+        print("GREŠKA: exiftool nije instaliran. Pokreni: brew install exiftool")
+        return
+
+    if output.resolve() == source.resolve():
+        print("GREŠKA: izlazni folder mora biti različit od izvornog.")
+        return
+
     output.mkdir(parents=True, exist_ok=True)
 
-    files = get_all_files(source)
+    files = get_all_files(source, output)
     print(f"Pronađeno {len(files)} fajlova (slika/videa).\n")
 
     print("Računam datume i hash-eve (ovo može potrajati za veliki broj fajlova)...")
@@ -110,15 +136,19 @@ def main():
     # Kopiranje jedinstvenih fajlova, sortiranih hronološki, sa datumom u imenu
     unique_files.sort(key=lambda x: x["date"])
     for info in unique_files:
-        date_str = info["date"].strftime("%Y-%m-%d_%H-%M-%S")
-        new_name = f"{date_str}_{info['path'].name}"
+        d = info["date"]
+        date_str = f"{d.day:02d} {MONTHS[d.month - 1]} {d.year} {d:%H-%M-%S}"
+        new_name = f"{date_str} {info['path'].name}"
         dest = output / new_name
         counter = 1
-        while dest.exists():
-            new_name = f"{date_str}_{counter}_{info['path'].name}"
+        # isto ime, a drugi sadržaj: dodaj broj; isti sadržaj: već je kopiran
+        while dest.exists() and file_hash(dest) != info["hash"]:
+            new_name = f"{date_str} {counter} {info['path'].name}"
             dest = output / new_name
             counter += 1
-        shutil.copy2(info["path"], dest)
+        if not dest.exists():
+            shutil.copy2(info["path"], dest)
+        os.utime(dest, (d.timestamp(), d.timestamp()))
 
     print(f"\nGotovo. Sortirani, deduplikovani fajlovi su u:\n  {output}")
 
@@ -138,7 +168,7 @@ def main():
         print(f"Obrisano {len(duplicates)} duplikata iz originala.")
     else:
         print("\nDuplikati NISU obrisani iz originalnog foldera (DELETE_DUPLICATES_FROM_SOURCE = False).")
-        print("Prvo pregledaj 'Fotografije_Sortirano' folder i duplikati_log.txt.")
+        print("Prvo pregledaj izlazni folder i duplikati_log.txt.")
         print("Ako je sve u redu, promeni DELETE_DUPLICATES_FROM_SOURCE na True i pokreni skriptu ponovo.")
 
 

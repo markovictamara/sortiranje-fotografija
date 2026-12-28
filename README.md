@@ -6,7 +6,7 @@ Python skripta koja prolazi kroz folder (i sve njegove podfoldere, bez obzira na
 	•	Rekurzivno prolazi kroz zadati folder i sve podfoldere
 	•	Za svaki fajl očitava datum snimanja iz EXIF/metapodataka (preko exiftool), sa fallback-om na datum fajla na disku ako metapodaci ne postoje
 	•	Prepoznaje duplikate poredeći SHA256 hash sadržaja fajla (hvata duplikate čak i kad imaju različita imena)
-	•	Kopira sve jedinstvene fajlove u novi izlazni folder, preimenovane sa datumom na početku imena (npr. 2024-03-15_14-30-00_IMG1234.jpg), tako da su hronološki sortirani po imenu
+	•	Kopira sve jedinstvene fajlove u novi izlazni folder, preimenovane sa datumom na početku imena (npr. 15 Mar 2024 14-30-00 IMG1234.jpg), a hronološki se sortiraju po koloni Date Modified
 	•	Duplikate NE briše automatski — pravi log fajl (duplikati_log.txt) za pregled pre bilo kakvog brisanja
 
 Zahtevi:
