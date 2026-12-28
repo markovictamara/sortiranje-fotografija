@@ -43,14 +43,6 @@ Umesto `~/Desktop/mag` može bilo koji folder. U Finder-u sortiraj po **Name**.
 mv ~/Desktop/sortSlike ~/.Trash/sortSlike_$(date +%s)
 ```
 
-## Slanje izmena na GitHub
-
-```bash
-git add sortiraj_fotografije.py README.md
-git commit -m "Opis izmene"
-git push
-```
-
 ## Dobro je znati
 
 - Datum se čita iz metapodataka, pa iz imena fajla, pa iz datuma fajla na disku (ovo poslednje može biti netačno).
